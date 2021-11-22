@@ -1,7 +1,6 @@
 const { expect } = require("chai");
 const { ethers } = require("hardhat");
 const SequencerInterface = require("../../../js/sequencer/sequencer");
-const helpers = require("../../../js/helpers")
 
 describe("Sequencer test", async function () {
     let deployer;
@@ -13,6 +12,7 @@ describe("Sequencer test", async function () {
     let proofOfEfficiencyContract;
     let maticTokenContract;
     let sequencer;
+    let sequencerInterface;
 
     const maticTokenName = "Matic Token";
     const maticTokenSymbol = "MATIC";
@@ -75,7 +75,9 @@ describe("Sequencer test", async function () {
         await sequencerInterface.registerSequencer();
     });
     it("SendBatch 1 tx", async function () {
+        // create wallet
         const wallet = ethers.Wallet.createRandom();
+        // transaction
         const tx = {
             from: wallet.address,
             to: userAWallet.address,
@@ -86,15 +88,21 @@ describe("Sequencer test", async function () {
             gasPrice: 2000000000,
             chainId: 1,
         }
-        const txB = await wallet.signTransaction(tx)
+        // sign transaction
+        const txB = await wallet.signTransaction(tx);
         const signedTx = ethers.utils.parseTransaction(txB);
+        // add tx to sequencer
         await sequencerInterface.addTx(signedTx);
-        maticTokenContract.connect(sequencer).approve(proofOfEfficiencyContract.address, maticAmount)
+        // approve matic tokens
+        maticTokenContract.connect(sequencer).approve(proofOfEfficiencyContract.address, maticAmount);
+        // send batch with previous transaction
         await sequencerInterface.sendBatch(maticAmount);
     });
 
     it("SendBatch 3 tx", async function () {
+        // create wallet
         const wallet = new ethers.Wallet("0x4646464646464646464646464646464646464646464646464646464646464646");
+        // transaction
         const tx0 = {
             to: userAWallet.address,
             nonce: 0,
@@ -104,10 +112,12 @@ describe("Sequencer test", async function () {
             gasPrice: 2000000000,
             chainId: 1,
         }
+        // sign transaction
         const txA = await wallet.signTransaction(tx0);
         const signedTxA = ethers.utils.parseTransaction(txA);
+        // add tx to sequencer
         await sequencerInterface.addTx(signedTxA);
-
+        // transaction
         const tx1 = {
             to: "0x1111111111111111111111111111111111111111",
             nonce: 8,
@@ -117,10 +127,12 @@ describe("Sequencer test", async function () {
             gasPrice: 20000000000,
             chainId: 1,
         }
+        // sign transaction
         const txB = await wallet.signTransaction(tx1);
         const signedTxB = ethers.utils.parseTransaction(txB);
+        // add tx to sequencer
         await sequencerInterface.addTx(signedTxB);
-
+        // transaction
         const tx2 = {
             to: "0x1212121212121212121212121212121212121212",
             nonce: 2,
@@ -130,11 +142,14 @@ describe("Sequencer test", async function () {
             gasPrice: 20000000000,
             chainId: 1,
         }
-        const txC = await wallet.signTransaction(tx2)
+        // sign transaction
+        const txC = await wallet.signTransaction(tx2);
         const signedTxC = ethers.utils.parseTransaction(txC);
+        // add tx to sequencer
         await sequencerInterface.addTx(signedTxC);
-
-        maticTokenContract.connect(sequencer).approve(proofOfEfficiencyContract.address, maticAmount)
+        // approve matic tokens
+        await maticTokenContract.connect(sequencer).approve(proofOfEfficiencyContract.address, maticAmount);
+        // send batch with previous transaction
         await sequencerInterface.sendBatch(maticAmount);
     });
 });
