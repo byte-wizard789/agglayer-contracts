@@ -32,6 +32,7 @@ async function main() {
         'VerifierRollupHelperMock',
     );
     const verifierMockContract = await VerifierRollupHelperFactory.deploy();
+    await verifierMockContract.deployed();
 
     /*
         Deployment Bridge Mock
