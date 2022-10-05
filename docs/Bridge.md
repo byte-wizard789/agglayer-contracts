@@ -18,9 +18,9 @@ Contract responsible to manage the token interactions with other networks
 |`_networkID` | uint32 | networkID
 |`_globalExitRootManager` | contract IGlobalExitRootManager | global exit root manager address
 
-### bridge
+### bridgeAsset
 ```solidity
-  function bridge(
+  function bridgeAsset(
     address token,
     uint32 destinationNetwork,
     address destinationAddress,
@@ -39,6 +39,24 @@ Deposit add a new leaf to the merkle tree
 |`destinationAddress` | address | Address destination
 |`amount` | uint256 | Amount of tokens
 |`permitData` | bytes | Raw data of the call `permit` of the token
+
+### bridgeMessage
+```solidity
+  function bridgeMessage(
+    uint32 destinationNetwork,
+    address destinationAddress,
+    bytes metadata
+  ) public
+```
+Bridge message
+
+
+#### Parameters:
+| Name | Type | Description                                                          |
+| :--- | :--- | :------------------------------------------------------------------- |
+|`destinationNetwork` | uint32 | Network destination
+|`destinationAddress` | address | Address destination
+|`metadata` | bytes | Message metadata
 
 ### claim
 ```solidity
