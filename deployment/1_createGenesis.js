@@ -35,6 +35,7 @@ async function main() {
     const networkIDL2 = 1;
     const globalExitRootL2Address = '0xa40d5f56745a118d0906a34e69aec8c0db1cb8fa';
     const zkevmAddressL2 = ethers.constants.AddressZero;
+    const maxUint256 = ethers.BigNumber.from('0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff').toString();
 
     // deploy parameters
     const mandatoryDeploymentParameters = [
@@ -42,6 +43,7 @@ async function main() {
         'minDelayTimelock',
         'salt',
         'initialZkEVMDeployerOwner',
+        'gasTokenAddress',
     ];
 
     for (const parameterName of mandatoryDeploymentParameters) {
@@ -55,7 +57,10 @@ async function main() {
         minDelayTimelock,
         salt,
         initialZkEVMDeployerOwner,
+        gasTokenAddress,
     } = deployParameters;
+
+    const balanceBriged = (gasTokenAddress === '' || gasTokenAddress === '0x0000000000000000000000000000000000000000') ? '200000000000000000000000000' : maxUint256;
 
     // Load deployer
     await ethers.provider.send('hardhat_impersonateAccount', [initialZkEVMDeployerOwner]);
@@ -76,9 +81,16 @@ async function main() {
     const dataCallAdmin = proxyAdminFactory.interface.encodeFunctionData('transferOwnership', [deployer.address]);
     const [proxyAdminAddress] = await create2Deployment(zkEVMDeployerContract, salt, deployTransactionAdmin, dataCallAdmin, deployer);
 
-    // Deploy implementation PolygonZkEVMBridg
+    // Deploy implementation PolygonZkEVMBridge
     const polygonZkEVMBridgeFactory = await ethers.getContractFactory('PolygonZkEVMBridge', deployer);
     const deployTransactionBridge = (polygonZkEVMBridgeFactory.getDeployTransaction()).data;
+
+    /*
+     * precalculate bridge address
+     * const hashInitCodeBridge = ethers.utils.solidityKeccak256(['bytes'], [deployTransactionBridge]);
+     * const precalculatedAddressDeployed = ethers.utils.getCreate2Address(zkEVMDeployerContract.address, salt, hashInitCodeBridge);
+     */
+
     // Mandatory to override the gasLimit since the estimation with create are mess up D:
     const overrideGasLimit = ethers.BigNumber.from(5500000);
     const [bridgeImplementationAddress] = await create2Deployment(
@@ -198,7 +210,7 @@ async function main() {
 
     genesis.push({
         contractName: 'PolygonZkEVMBridge proxy',
-        balance: '200000000000000000000000000',
+        balance: balanceBriged,
         nonce: bridgeProxyInfo.nonce.toString(),
         address: proxyBridgeAddress,
         bytecode: bridgeProxyInfo.bytecode,
