@@ -673,7 +673,7 @@ describe("Polygon ZK-EVM TestnetV2", () => {
             )
         ).to.be.equal(precalculateWrappedErc20);
 
-        // index leaf is 0 bc, doe snot have mainnet flag, and it's rollup 0 on leaf 0
+        // index leaf is 0 bc, does not have mainnet flag, and it's rollup 0 on leaf 0
         await expect(
             polygonZkEVMBridgeContract.claimAsset(
                 proofZkEVM,
