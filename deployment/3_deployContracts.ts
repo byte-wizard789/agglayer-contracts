@@ -15,8 +15,6 @@ const pathOutputJson = path.join(__dirname, "./deploy_output.json");
 const pathOngoingDeploymentJson = path.join(__dirname, "./deploy_ongoing.json");
 
 const deployParameters = require("./deploy_parameters.json");
-const genesis = require("./genesis.json");
-const {ProviderWrapper} = require("hardhat/plugins");
 
 const pathOZUpgradability = path.join(__dirname, `../.openzeppelin/${process.env.HARDHAT_NETWORK}.json`);
 
@@ -33,7 +31,11 @@ import {
     PolygonZkEVM,
     PolygonZkEVMV2Existent,
     PolygonZkEVMDeployer,
+    PolygonZkEVMGlobalExitRootV2,
+    PolygonZkEVMTimelock,
 } from "../typechain-types";
+import {ProxyAdmin} from "../typechain-types/@openzeppelin/contracts5/proxy/transparent";
+import {Contract} from "hardhat/internal/hardhat-network/stack-traces/model";
 
 async function main() {
     // Check that there's no previous OZ deployment
@@ -46,11 +48,16 @@ async function main() {
     // Check if there's an ongoing deployment
     let ongoingDeployment = {} as any;
     if (fs.existsSync(pathOngoingDeploymentJson)) {
+        console.log("WARNING: using ongoing deployment");
         ongoingDeployment = require(pathOngoingDeploymentJson);
     }
 
     // Constant variables
     const networkIDMainnet = 0;
+
+    // Gas token variables are 0 in mainnet, since native token it's ether
+    const gasTokenAddressMainnet = ethers.ZeroAddress;
+    const gasTokenNetworkMainnet = 0n;
     const attemptsDeployProxy = 20;
 
     /*
@@ -58,23 +65,16 @@ async function main() {
      * Check that every necessary parameter is fullfilled
      */
     const mandatoryDeploymentParameters = [
-        "realVerifier",
-        "trustedSequencerURL",
-        "networkName",
-        "version",
-        "trustedSequencer",
-        "chainID",
         "admin",
         "trustedAggregator",
         "trustedAggregatorTimeout",
         "pendingStateTimeout",
-        "forkID",
-        "zkEVMOwner",
-        "timelockAddress",
+        "emergencyCouncilAddress",
+        "timelockAdminAddress",
         "minDelayTimelock",
         "salt",
         "zkEVMDeployerAddress",
-        "maticTokenAddress",
+        "polTokenAddress",
     ];
 
     for (const parameterName of mandatoryDeploymentParameters) {
@@ -84,23 +84,16 @@ async function main() {
     }
 
     const {
-        realVerifier,
-        trustedSequencerURL,
-        networkName,
-        version,
-        trustedSequencer,
-        chainID,
         admin,
         trustedAggregator,
         trustedAggregatorTimeout,
         pendingStateTimeout,
-        forkID,
-        zkEVMOwner,
-        timelockAddress,
+        emergencyCouncilAddress,
+        timelockAdminAddress,
         minDelayTimelock,
         salt,
         zkEVMDeployerAddress,
-        maticTokenAddress,
+        polTokenAddress,
     } = deployParameters;
 
     // Load provider
@@ -159,29 +152,6 @@ async function main() {
     }
     expect(deployer.address).to.be.equal(await zkEVMDeployerContract.owner());
 
-    let verifierContract;
-    if (!ongoingDeployment.verifierContract) {
-        if (realVerifier === true) {
-            const VerifierRollup = await ethers.getContractFactory("FflonkVerifier", deployer);
-            verifierContract = await VerifierRollup.deploy();
-            await verifierContract.waitForDeployment();
-        } else {
-            const VerifierRollupHelperFactory = await ethers.getContractFactory("VerifierRollupHelperMock", deployer);
-            verifierContract = await VerifierRollupHelperFactory.deploy();
-            await verifierContract.waitForDeployment();
-        }
-        console.log("#######################\n");
-        console.log("Verifier deployed to:", verifierContract.target);
-
-        // save an ongoing deployment
-        ongoingDeployment.verifierContract = verifierContract.target;
-        fs.writeFileSync(pathOngoingDeploymentJson, JSON.stringify(ongoingDeployment, null, 1));
-    } else {
-        console.log("Verifier already deployed on: ", ongoingDeployment.verifierContract);
-        const VerifierRollupFactory = await ethers.getContractFactory("FflonkVerifier", deployer);
-        verifierContract = VerifierRollupFactory.attach(ongoingDeployment.verifierContract);
-    }
-
     /*
      * Deploy Bridge
      * Deploy admin --> implementation --> proxy
@@ -189,7 +159,7 @@ async function main() {
 
     // Deploy proxy admin:
     const proxyAdminFactory = await ethers.getContractFactory("ProxyAdmin", deployer);
-    const deployTransactionAdmin = proxyAdminFactory.getDeployTransaction().data;
+    const deployTransactionAdmin = (await proxyAdminFactory.getDeployTransaction()).data;
     const dataCallAdmin = proxyAdminFactory.interface.encodeFunctionData("transferOwnership", [deployer.address]);
     const [proxyAdminAddress, isProxyAdminDeployed] = await create2Deployment(
         zkEVMDeployerContract,
@@ -207,12 +177,20 @@ async function main() {
         console.log("Proxy admin was already deployed to:", proxyAdminAddress);
     }
 
+    const proxyAdminInstance = proxyAdminFactory.attach(proxyAdminAddress) as ProxyAdmin;
+    const proxyAdminOwner = await proxyAdminInstance.owner();
+    if (proxyAdminOwner !== deployer.address) {
+        throw new Error(
+            `Proxy admin was deployed, but the owner is not the deployer, deployer address: ${deployer.address}, proxyAdmin: ${proxyAdminOwner}`
+        );
+    }
+
     // Deploy implementation PolygonZkEVMBridge
-    const polygonZkEVMBridgeFactory = await ethers.getContractFactory("PolygonZkEVMBridge", deployer);
-    const deployTransactionBridge = polygonZkEVMBridgeFactory.getDeployTransaction().data;
+    const polygonZkEVMBridgeFactory = await ethers.getContractFactory("PolygonZkEVMBridgeV2", deployer);
+    const deployTransactionBridge = (await polygonZkEVMBridgeFactory.getDeployTransaction()).data;
     const dataCallNull = null;
     // Mandatory to override the gasLimit since the estimation with create are mess up D:
-    const overrideGasLimit = ethers.BigNumber.from(5500000);
+    const overrideGasLimit = 5500000n;
     const [bridgeImplementationAddress, isBridgeImplDeployed] = await create2Deployment(
         zkEVMDeployerContract,
         salt,
@@ -230,49 +208,89 @@ async function main() {
         console.log("bridge impl was already deployed to:", bridgeImplementationAddress);
     }
 
+    let precalculateGlobalExitRootAddress;
+    let precalculateRollupManager;
+    let timelockContract;
+
+    const timelockContractFactory = await ethers.getContractFactory("PolygonZkEVMTimelock", deployer);
+
+    // Check if the contract is already deployed
+    if (
+        ongoingDeployment.polygonZkEVMGlobalExitRoot &&
+        ongoingDeployment.polygonRollupManagerContract &&
+        ongoingDeployment.polygonTimelock
+    ) {
+        precalculateGlobalExitRootAddress = ongoingDeployment.polygonZkEVMGlobalExitRoot;
+        precalculateRollupManager = ongoingDeployment.polygonRollupManagerContract;
+        timelockContract = timelockContractFactory.attach(ongoingDeployment.polygonTimelock) as PolygonZkEVMTimelock;
+    } else {
+        // If both are not deployed, it's better to deploy them both again
+        delete ongoingDeployment.polygonZkEVMGlobalExitRoot;
+        delete ongoingDeployment.polygonRollupManagerContract;
+        fs.writeFileSync(pathOngoingDeploymentJson, JSON.stringify(ongoingDeployment, null, 1));
+
+        // Nonce globalExitRoot: currentNonce + 1 (deploy bridge proxy) + 1(impl globalExitRoot)
+        // + 1 (deployTimelock) + 1 (transfer Ownership Admin) = +4
+        const nonceProxyGlobalExitRoot = Number(await ethers.provider.getTransactionCount(deployer.address)) + 4;
+        // nonceProxyRollupManager :Nonce globalExitRoot + 1 (proxy globalExitRoot) + 1 (impl rollupManager) = +2
+        const nonceProxyRollupManager = nonceProxyGlobalExitRoot + 2;
+
+        // Contracts are not deployed, normal deployment
+        precalculateGlobalExitRootAddress = ethers.getCreateAddress({
+            from: deployer.address,
+            nonce: nonceProxyGlobalExitRoot,
+        });
+        precalculateRollupManager = ethers.getCreateAddress({from: deployer.address, nonce: nonceProxyRollupManager});
+
+        // deploy timelock
+        console.log("\n#######################");
+        console.log("##### Deployment TimelockContract  #####");
+        console.log("#######################");
+        console.log("minDelayTimelock:", minDelayTimelock);
+        console.log("timelockAdminAddress:", timelockAdminAddress);
+        console.log("Rollup Manager:", precalculateRollupManager);
+        timelockContract = await timelockContractFactory.deploy(
+            minDelayTimelock,
+            [timelockAdminAddress],
+            [timelockAdminAddress],
+            timelockAdminAddress,
+            precalculateRollupManager
+        );
+        await timelockContract.waitForDeployment();
+        console.log("#######################\n");
+        console.log("Polygon timelockContract deployed to:", timelockContract.target);
+    }
+    // Transfer ownership of the proxyAdmin to timelock
+    await (await proxyAdminInstance.transferOwnership(timelockContract.target)).wait();
+
+    console.log("\n#######################");
+    console.log("#####  Checks TimelockContract  #####");
+    console.log("#######################");
+    console.log("minDelayTimelock:", await timelockContract.getMinDelay());
+    console.log("polygonZkEVM:", await timelockContract.polygonZkEVM());
+
     /*
      * deploy proxy
      * Do not initialize directly the proxy since we want to deploy the same code on L2 and this will alter the bytecode deployed of the proxy
      */
     const transparentProxyFactory = await ethers.getContractFactory("TransparentUpgradeableProxy", deployer);
     const initializeEmptyDataProxy = "0x";
-    const deployTransactionProxy = transparentProxyFactory.getDeployTransaction(
-        bridgeImplementationAddress,
-        proxyAdminAddress,
-        initializeEmptyDataProxy
+    const deployTransactionProxy = (
+        await transparentProxyFactory.getDeployTransaction(
+            bridgeImplementationAddress,
+            proxyAdminAddress,
+            initializeEmptyDataProxy
+        )
     ).data;
-
-    // Nonce globalExitRoot: currentNonce + 1 (deploy bridge proxy) + 1(impl globalExitRoot) = +2
-    const nonceProxyGlobalExitRoot = Number(await ethers.provider.getTransactionCount(deployer.address)) + 2;
-    // nonceProxyZkevm :Nonce globalExitRoot + 1 (proxy globalExitRoot) + 1 (impl Zkevm) = +2
-    const nonceProxyZkevm = nonceProxyGlobalExitRoot + 2;
-
-    let precalculateGLobalExitRootAddress;
-    let precalculateZkevmAddress;
-
-    // Check if the contract is already deployed
-    if (ongoingDeployment.polygonZkEVMGlobalExitRoot && ongoingDeployment.polygonZkEVMContract) {
-        precalculateGLobalExitRootAddress = ongoingDeployment.polygonZkEVMGlobalExitRoot;
-        precalculateZkevmAddress = ongoingDeployment.polygonZkEVMContract;
-    } else {
-        // If both are not deployed, it's better to deploy them both again
-        delete ongoingDeployment.polygonZkEVMGlobalExitRoot;
-        delete ongoingDeployment.polygonZkEVMContract;
-        fs.writeFileSync(pathOngoingDeploymentJson, JSON.stringify(ongoingDeployment, null, 1));
-
-        // Contracts are not deployed, normal deployment
-        precalculateGLobalExitRootAddress = ethers.getContractAddress({
-            from: deployer.address,
-            nonce: nonceProxyGlobalExitRoot,
-        });
-        precalculateZkevmAddress = ethers.getContractAddress({from: deployer.address, nonce: nonceProxyZkevm});
-    }
 
     const dataCallProxy = polygonZkEVMBridgeFactory.interface.encodeFunctionData("initialize", [
         networkIDMainnet,
-        precalculateGLobalExitRootAddress,
-        precalculateZkevmAddress,
+        gasTokenAddressMainnet,
+        gasTokenNetworkMainnet,
+        precalculateGlobalExitRootAddress,
+        precalculateRollupManager,
     ]);
+
     const [proxyBridgeAddress, isBridgeProxyDeployed] = await create2Deployment(
         zkEVMDeployerContract,
         salt,
@@ -280,18 +298,18 @@ async function main() {
         dataCallProxy,
         deployer
     );
-    const polygonZkEVMBridgeContract = polygonZkEVMBridgeFactory.attach(proxyBridgeAddress);
+    const polygonZkEVMBridgeContract = polygonZkEVMBridgeFactory.attach(proxyBridgeAddress) as PolygonZkEVMBridgeV2;
 
     if (isBridgeProxyDeployed) {
         console.log("#######################\n");
-        console.log("PolygonZkEVMBridge deployed to:", polygonZkEVMBridgeContract.address);
+        console.log("PolygonZkEVMBridge deployed to:", polygonZkEVMBridgeContract.target);
     } else {
         console.log("#######################\n");
-        console.log("PolygonZkEVMBridge was already deployed to:", polygonZkEVMBridgeContract.address);
+        console.log("PolygonZkEVMBridge was already deployed to:", polygonZkEVMBridgeContract.target);
 
         // If it was already deployed, check that the initialized calldata matches the actual deployment
-        expect(precalculateGLobalExitRootAddress).to.be.equal(await polygonZkEVMBridgeContract.globalExitRootManager());
-        expect(precalculateZkevmAddress).to.be.equal(await polygonZkEVMBridgeContract.polygonZkEVMaddress());
+        expect(precalculateGlobalExitRootAddress).to.be.equal(await polygonZkEVMBridgeContract.globalExitRootManager());
+        expect(precalculateRollupManager).to.be.equal(await polygonZkEVMBridgeContract.polygonRollupManager());
     }
 
     console.log("\n#######################");
@@ -299,26 +317,27 @@ async function main() {
     console.log("#######################");
     console.log("PolygonZkEVMGlobalExitRootAddress:", await polygonZkEVMBridgeContract.globalExitRootManager());
     console.log("networkID:", await polygonZkEVMBridgeContract.networkID());
-    console.log("zkEVMaddress:", await polygonZkEVMBridgeContract.polygonZkEVMaddress());
+    console.log("zkEVMaddress:", await polygonZkEVMBridgeContract.polygonRollupManager());
 
     // Import OZ manifest the deployed contracts, its enough to import just the proxy, the rest are imported automatically (admin/impl)
-    await upgrades.forceImport(proxyBridgeAddress, polygonZkEVMBridgeFactory, "transparent");
+    await upgrades.forceImport(proxyBridgeAddress, polygonZkEVMBridgeFactory, "transparent" as any);
 
     /*
      *Deployment Global exit root manager
      */
     let polygonZkEVMGlobalExitRoot;
-    const PolygonZkEVMGlobalExitRootFactory = await ethers.getContractFactory("PolygonZkEVMGlobalExitRoot", deployer);
+    // TODO review should use V2?¿
+    const PolygonZkEVMGlobalExitRootFactory = await ethers.getContractFactory("PolygonZkEVMGlobalExitRootV2", deployer);
     if (!ongoingDeployment.polygonZkEVMGlobalExitRoot) {
         for (let i = 0; i < attemptsDeployProxy; i++) {
             try {
                 polygonZkEVMGlobalExitRoot = await upgrades.deployProxy(PolygonZkEVMGlobalExitRootFactory, [], {
                     initializer: false,
-                    constructorArgs: [precalculateZkevmAddress, proxyBridgeAddress],
+                    constructorArgs: [precalculateRollupManager, proxyBridgeAddress],
                     unsafeAllow: ["constructor", "state-variable-immutable"],
                 });
                 break;
-            } catch (error) {
+            } catch (error: any) {
                 console.log(`attempt ${i}`);
                 console.log("upgrades.deployProxy of polygonZkEVMGlobalExitRoot ", error.message);
             }
@@ -329,21 +348,22 @@ async function main() {
             }
         }
 
-        expect(precalculateGLobalExitRootAddress).to.be.equal(polygonZkEVMGlobalExitRoot.address);
+        expect(precalculateGlobalExitRootAddress).to.be.equal(polygonZkEVMGlobalExitRoot?.target);
 
         console.log("#######################\n");
-        console.log("polygonZkEVMGlobalExitRoot deployed to:", polygonZkEVMGlobalExitRoot.address);
+        console.log("polygonZkEVMGlobalExitRoot deployed to:", polygonZkEVMGlobalExitRoot?.target);
 
         // save an ongoing deployment
-        ongoingDeployment.polygonZkEVMGlobalExitRoot = polygonZkEVMGlobalExitRoot.address;
+        ongoingDeployment.polygonZkEVMGlobalExitRoot = polygonZkEVMGlobalExitRoot?.target;
         fs.writeFileSync(pathOngoingDeploymentJson, JSON.stringify(ongoingDeployment, null, 1));
     } else {
         // sanity check
-        expect(precalculateGLobalExitRootAddress).to.be.equal(polygonZkEVMGlobalExitRoot.address);
+        expect(precalculateGlobalExitRootAddress).to.be.equal(ongoingDeployment.polygonZkEVMGlobalExitRoot);
+
         // Expect the precalculate address matches de onogin deployment
         polygonZkEVMGlobalExitRoot = PolygonZkEVMGlobalExitRootFactory.attach(
             ongoingDeployment.polygonZkEVMGlobalExitRoot
-        );
+        ) as PolygonZkEVMGlobalExitRootV2;
 
         console.log("#######################\n");
         console.log("polygonZkEVMGlobalExitRoot already deployed on: ", ongoingDeployment.polygonZkEVMGlobalExitRoot);
@@ -352,76 +372,61 @@ async function main() {
         await upgrades.forceImport(
             ongoingDeployment.polygonZkEVMGlobalExitRoot,
             PolygonZkEVMGlobalExitRootFactory,
-            "transparent"
+            "transparent" as any
         );
 
         // Check against current deployment
-        expect(polygonZkEVMBridgeContract.address).to.be.equal(await polygonZkEVMBridgeContract.bridgeAddress());
-        expect(precalculateZkevmAddress).to.be.equal(await polygonZkEVMBridgeContract.rollupAddress());
+        expect(polygonZkEVMBridgeContract.target).to.be.equal(await polygonZkEVMGlobalExitRoot.bridgeAddress());
+        expect(precalculateRollupManager).to.be.equal(await polygonZkEVMGlobalExitRoot.rollupManager());
     }
 
-    // deploy PolygonZkEVMM
-    const genesisRootHex = genesis.root;
-
+    // deploy Rollup Managdr
     console.log("\n#######################");
     console.log("##### Deployment Polygon ZK-EVM #####");
     console.log("#######################");
     console.log("deployer:", deployer.address);
-    console.log("PolygonZkEVMGlobalExitRootAddress:", polygonZkEVMGlobalExitRoot.address);
-    console.log("maticTokenAddress:", maticTokenAddress);
-    console.log("verifierAddress:", verifierContract.address);
-    console.log("polygonZkEVMBridgeContract:", polygonZkEVMBridgeContract.address);
+    console.log("PolygonZkEVMGlobalExitRootAddress:", polygonZkEVMGlobalExitRoot?.target);
+    console.log("polTokenAddress:", polTokenAddress);
+    console.log("polygonZkEVMBridgeContract:", polygonZkEVMBridgeContract.target);
 
-    console.log("admin:", admin);
-    console.log("chainID:", chainID);
-    console.log("trustedSequencer:", trustedSequencer);
-    console.log("pendingStateTimeout:", pendingStateTimeout);
     console.log("trustedAggregator:", trustedAggregator);
+    console.log("pendingStateTimeout:", pendingStateTimeout);
     console.log("trustedAggregatorTimeout:", trustedAggregatorTimeout);
+    console.log("admin:", admin);
+    console.log("timelockContract:", timelockContract.target);
+    console.log("emergencyCouncilAddress:", emergencyCouncilAddress);
 
-    console.log("genesisRoot:", genesisRootHex);
-    console.log("trustedSequencerURL:", trustedSequencerURL);
-    console.log("networkName:", networkName);
-    console.log("forkID:", forkID);
+    const PolygonRollupManagerFactory = await ethers.getContractFactory("PolygonRollupManagerMock", deployer);
 
-    const PolygonZkEVMFactory = await ethers.getContractFactory("PolygonZkEVM", deployer);
-
-    let polygonZkEVMContract;
+    let polygonRollupManagerContract: any;
     let deploymentBlockNumber;
-    if (!ongoingDeployment.polygonZkEVMContract) {
+    if (!ongoingDeployment.polygonRollupManagerContract) {
         for (let i = 0; i < attemptsDeployProxy; i++) {
             try {
-                polygonZkEVMContract = await upgrades.deployProxy(
-                    PolygonZkEVMFactory,
+                polygonRollupManagerContract = await upgrades.deployProxy(
+                    PolygonRollupManagerFactory,
                     [
-                        {
-                            admin,
-                            trustedSequencer,
-                            pendingStateTimeout,
-                            trustedAggregator,
-                            trustedAggregatorTimeout,
-                        },
-                        genesisRootHex,
-                        trustedSequencerURL,
-                        networkName,
-                        version,
+                        trustedAggregator,
+                        pendingStateTimeout,
+                        trustedAggregatorTimeout,
+                        admin,
+                        timelockContract.target,
+                        emergencyCouncilAddress,
                     ],
                     {
                         constructorArgs: [
-                            polygonZkEVMGlobalExitRoot.address,
-                            maticTokenAddress,
-                            verifierContract.address,
-                            polygonZkEVMBridgeContract.address,
-                            chainID,
-                            forkID,
+                            polygonZkEVMGlobalExitRoot?.target,
+                            polTokenAddress,
+                            polygonZkEVMBridgeContract.target,
                         ],
                         unsafeAllow: ["constructor", "state-variable-immutable"],
                     }
                 );
+
                 break;
-            } catch (error) {
+            } catch (error: any) {
                 console.log(`attempt ${i}`);
-                console.log("upgrades.deployProxy of polygonZkEVMContract ", error.message);
+                console.log("upgrades.deployProxy of polygonRollupManagerContract ", error.message);
             }
 
             // reach limits of attempts
@@ -430,119 +435,70 @@ async function main() {
             }
         }
 
-        expect(precalculateZkevmAddress).to.be.equal(polygonZkEVMContract.address);
+        expect(precalculateRollupManager).to.be.equal(polygonRollupManagerContract?.target);
 
         console.log("#######################\n");
-        console.log("polygonZkEVMContract deployed to:", polygonZkEVMContract.address);
+        console.log("polygonRollupManagerContract deployed to:", polygonRollupManagerContract?.target);
 
         // save an ongoing deployment
-        ongoingDeployment.polygonZkEVMContract = polygonZkEVMContract.address;
+        ongoingDeployment.polygonRollupManagerContract = polygonRollupManagerContract?.target;
         fs.writeFileSync(pathOngoingDeploymentJson, JSON.stringify(ongoingDeployment, null, 1));
 
-        // Transfer ownership of polygonZkEVMContract
-        if (zkEVMOwner !== deployer.address) {
-            await (await polygonZkEVMContract.transferOwnership(zkEVMOwner)).wait();
-        }
-
-        deploymentBlockNumber = (await polygonZkEVMContract.deployTransaction.wait()).blockNumber;
+        deploymentBlockNumber = (await polygonRollupManagerContract.deployTransaction.wait()).blockNumber;
     } else {
         // Expect the precalculate address matches de onogin deployment, sanity check
-        expect(precalculateZkevmAddress).to.be.equal(ongoingDeployment.polygonZkEVMContract);
-        polygonZkEVMContract = PolygonZkEVMFactory.attach(ongoingDeployment.polygonZkEVMContract);
+        expect(precalculateRollupManager).to.be.equal(ongoingDeployment.polygonRollupManagerContract);
+        polygonRollupManagerContract = PolygonRollupManagerFactory.attach(
+            ongoingDeployment.polygonRollupManagerContract
+        );
 
         console.log("#######################\n");
-        console.log("polygonZkEVMContract already deployed on: ", ongoingDeployment.polygonZkEVMContract);
+        console.log(
+            "polygonRollupManagerContract already deployed on: ",
+            ongoingDeployment.polygonRollupManagerContract
+        );
 
         // Import OZ manifest the deployed contracts, its enough to import just the proyx, the rest are imported automatically ( admin/impl)
-        await upgrades.forceImport(ongoingDeployment.polygonZkEVMContract, PolygonZkEVMFactory, "transparent");
+        await upgrades.forceImport(
+            ongoingDeployment.polygonRollupManagerContract,
+            PolygonRollupManagerFactory,
+            "transparent" as any
+        );
 
-        const zkEVMOwnerContract = await polygonZkEVMContract.owner();
-        if (zkEVMOwnerContract === deployer.address) {
-            // Transfer ownership of polygonZkEVMContract
-            if (zkEVMOwner !== deployer.address) {
-                await (await polygonZkEVMContract.transferOwnership(zkEVMOwner)).wait();
-            }
-        } else {
-            expect(zkEVMOwner).to.be.equal(zkEVMOwnerContract);
-        }
         deploymentBlockNumber = 0;
     }
 
     console.log("\n#######################");
     console.log("#####    Checks  PolygonZkEVM  #####");
     console.log("#######################");
-    console.log("PolygonZkEVMGlobalExitRootAddress:", await polygonZkEVMContract.globalExitRootManager());
-    console.log("maticTokenAddress:", await polygonZkEVMContract.matic());
-    console.log("verifierAddress:", await polygonZkEVMContract.rollupVerifier());
-    console.log("polygonZkEVMBridgeContract:", await polygonZkEVMContract.bridgeAddress());
+    console.log("PolygonZkEVMGlobalExitRootAddress:", await polygonRollupManagerContract.globalExitRootManager());
+    console.log("polTokenAddress:", await polygonRollupManagerContract.matic());
+    console.log("verifierAddress:", await polygonRollupManagerContract.rollupVerifier());
+    console.log("polygonZkEVMBridgeContract:", await polygonRollupManagerContract.bridgeAddress());
 
-    console.log("admin:", await polygonZkEVMContract.admin());
-    console.log("chainID:", await polygonZkEVMContract.chainID());
-    console.log("trustedSequencer:", await polygonZkEVMContract.trustedSequencer());
-    console.log("pendingStateTimeout:", await polygonZkEVMContract.pendingStateTimeout());
-    console.log("trustedAggregator:", await polygonZkEVMContract.trustedAggregator());
-    console.log("trustedAggregatorTimeout:", await polygonZkEVMContract.trustedAggregatorTimeout());
+    console.log("admin:", await polygonRollupManagerContract.admin());
+    console.log("chainID:", await polygonRollupManagerContract.chainID());
+    console.log("trustedSequencer:", await polygonRollupManagerContract.trustedSequencer());
+    console.log("pendingStateTimeout:", await polygonRollupManagerContract.pendingStateTimeout());
+    console.log("trustedAggregator:", await polygonRollupManagerContract.trustedAggregator());
+    console.log("trustedAggregatorTimeout:", await polygonRollupManagerContract.trustedAggregatorTimeout());
 
-    console.log("genesiRoot:", await polygonZkEVMContract.batchNumToStateRoot(0));
-    console.log("trustedSequencerURL:", await polygonZkEVMContract.trustedSequencerURL());
-    console.log("networkName:", await polygonZkEVMContract.networkName());
-    console.log("owner:", await polygonZkEVMContract.owner());
-    console.log("forkID:", await polygonZkEVMContract.forkID());
+    console.log("genesiRoot:", await polygonRollupManagerContract.batchNumToStateRoot(0));
+    console.log("trustedSequencerURL:", await polygonRollupManagerContract.trustedSequencerURL());
+    console.log("networkName:", await polygonRollupManagerContract.networkName());
+    console.log("owner:", await polygonRollupManagerContract.owner());
+    console.log("forkID:", await polygonRollupManagerContract.forkID());
 
     // Assert admin address
-    expect(await upgrades.erc1967.getAdminAddress(precalculateZkevmAddress)).to.be.equal(proxyAdminAddress);
-    expect(await upgrades.erc1967.getAdminAddress(precalculateGLobalExitRootAddress)).to.be.equal(proxyAdminAddress);
+    expect(await upgrades.erc1967.getAdminAddress(precalculateRollupManager)).to.be.equal(proxyAdminAddress);
+    expect(await upgrades.erc1967.getAdminAddress(precalculateGlobalExitRootAddress)).to.be.equal(proxyAdminAddress);
     expect(await upgrades.erc1967.getAdminAddress(proxyBridgeAddress)).to.be.equal(proxyAdminAddress);
 
-    const proxyAdminInstance = proxyAdminFactory.attach(proxyAdminAddress);
-    const proxyAdminOwner = await proxyAdminInstance.owner();
-    const timelockContractFactory = await ethers.getContractFactory("PolygonZkEVMTimelock", deployer);
-
-    // TODO test stop here
-
-    let timelockContract;
-    if (proxyAdminOwner !== deployer.address) {
-        // Check if there's a timelock deployed there that match the current deployment
-        timelockContract = timelockContractFactory.attach(proxyAdminOwner);
-        expect(precalculateZkevmAddress).to.be.equal(await timelockContract.polygonZkEVM());
-
-        console.log("#######################\n");
-        console.log("Polygon timelockContract already deployed to:", timelockContract.address);
-    } else {
-        // deploy timelock
-        console.log("\n#######################");
-        console.log("##### Deployment TimelockContract  #####");
-        console.log("#######################");
-        console.log("minDelayTimelock:", minDelayTimelock);
-        console.log("timelockAddress:", timelockAddress);
-        console.log("zkEVMAddress:", polygonZkEVMContract.address);
-        timelockContract = await timelockContractFactory.deploy(
-            minDelayTimelock,
-            [timelockAddress],
-            [timelockAddress],
-            timelockAddress,
-            polygonZkEVMContract.address
-        );
-        await timelockContract.deployed();
-        console.log("#######################\n");
-        console.log("Polygon timelockContract deployed to:", timelockContract.address);
-
-        // Transfer ownership of the proxyAdmin to timelock
-        const proxyAdminContract = proxyAdminFactory.attach(proxyAdminAddress);
-        await (await proxyAdminContract.transferOwnership(timelockContract.address)).wait();
-    }
-
-    console.log("\n#######################");
-    console.log("#####  Checks TimelockContract  #####");
-    console.log("#######################");
-    console.log("minDelayTimelock:", await timelockContract.getMinDelay());
-    console.log("polygonZkEVM:", await timelockContract.polygonZkEVM());
-
     const outputJson = {
-        polygonZkEVMAddress: polygonZkEVMContract.address,
+        polygonZkEVMAddress: polygonRollupManagerContract.address,
         polygonZkEVMBridgeAddress: polygonZkEVMBridgeContract.address,
         polygonZkEVMGlobalExitRootAddress: polygonZkEVMGlobalExitRoot.address,
-        maticTokenAddress,
+        polTokenAddress,
         verifierAddress: verifierContract.address,
         zkEVMDeployerContract: zkEVMDeployerContract.address,
         deployerAddress: deployer.address,
