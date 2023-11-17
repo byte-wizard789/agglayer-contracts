@@ -855,14 +855,14 @@ contract PolygonRollupBase is
         );
 
         // Do not support more than 65535 bytes
-        if (initializeBrigeData.length >= type(uint16).max) {
+        if (initializeBrigeData.length > type(uint16).max) {
             revert();
         }
         uint16 initializeBrigeDataLen = uint16(initializeBrigeData.length);
 
         bytes memory bytesToSign = abi.encodePacked(
             INITIALIZE_TX_BRIDGE_LIST_LEN_LEN,
-            uint16(initializeBrigeData.length) + INITIALIZE_TX_CONSTANT_BYTES, // do not support more than 65535 bytes
+            uint16(initializeBrigeData.length) + INITIALIZE_TX_CONSTANT_BYTES, // do not support more than 2 bytes of length, intended to revert on overflow
             INITIALIZE_TX_BRIDGE_PARAMS,
             bridgeAddress,
             INITIALIZE_TX_BRIDGE_PARAMS_AFTER_BRIDGE_ADDRESS,
@@ -871,7 +871,7 @@ contract PolygonRollupBase is
         );
 
         // Sanity check that the ecrecover will work
-        // should never happen giving a valid signature, "break" ecrecover
+        // Should never happen that giving a valid signature, ecrecover "breaks"
         address signer = ecrecover(
             keccak256(bytesToSign),
             SIGNATURE_INITIALIZE_TX_V,
