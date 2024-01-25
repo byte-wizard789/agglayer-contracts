@@ -5,7 +5,7 @@ PolygonRollupManager mock
 ### constructor
 ```solidity
   function constructor(
-    contract IPolygonZkEVMGlobalExitRoot _globalExitRootManager,
+    contract IPolygonZkEVMGlobalExitRootV2 _globalExitRootManager,
     contract IERC20Upgradeable _pol,
     contract IPolygonZkEVMBridge _bridgeAddress
   ) public
@@ -15,7 +15,7 @@ PolygonRollupManager mock
 #### Parameters:
 | Name | Type | Description                                                          |
 | :--- | :--- | :------------------------------------------------------------------- |
-|`_globalExitRootManager` | contract IPolygonZkEVMGlobalExitRoot | Global exit root manager address
+|`_globalExitRootManager` | contract IPolygonZkEVMGlobalExitRootV2 | Global exit root manager address
 |`_pol` | contract IERC20Upgradeable | MATIC token address
 |`_bridgeAddress` | contract IPolygonZkEVMBridge | Bridge address
 
