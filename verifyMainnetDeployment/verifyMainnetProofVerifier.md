@@ -104,7 +104,8 @@ npm install hardhat
 mkdir -p contracts/verifiers
 ```
 
-To generate the same bycode it's important recover exactlly same options used during compilation, we found this information with contract information on etherscan (Settings). Copy this information inside the file ~/contract/settings.json, as follows:
+To generate the same bycode it's important recover exactlly same options used during compilation, we found this information with contract information on etherscan (Settings).
+Copy this information inside the file ~/contract/settings.json, as follows:
 
 ```bash
 cd ~/contract
