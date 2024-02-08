@@ -10,7 +10,6 @@
     "rollupCompatibilityID": 0,
     "timelockDelay": 864000,
     "timelockSalt": "",
-    "gasTokenAddress":"",
     "deployerPvtKey": "",
     "maxFeePerGas":"",
     "maxPriorityFeePerGas":"",
