@@ -131,12 +131,25 @@ async function main() {
 
     const receiptUpdateRollup = (await txUpdateRollup.wait()) as any;
 
+    const rollupDataFinal2 = await rollupManager.rollupIDToRollupData(2);
+    //expect(rollupDataFinal2.rollupContract).to.be.equal(upgradeOutput.newPolygonZKEVM);
+    expect(rollupDataFinal2.chainID).to.be.equal(chainID);
+    expect(rollupDataFinal2.verifier).to.be.equal(verifierAddress);
+    expect(rollupDataFinal2.forkID).to.be.equal(7);
+    expect(rollupDataFinal2.lastBatchSequenced).to.be.equal(1);
+    expect(rollupDataFinal2.lastVerifiedBatch).to.be.equal(0);
+    expect(rollupDataFinal2.lastPendingState).to.be.equal(0);
+    expect(rollupDataFinal2.lastPendingStateConsolidated).to.be.equal(0);
+    expect(rollupDataFinal2.lastVerifiedBatchBeforeUpgrade).to.be.equal(0);
+    expect(rollupDataFinal2.rollupTypeID).to.be.equal(1);
+    expect(rollupDataFinal2.rollupCompatibilityID).to.be.equal(0);
+
     const rollupDataFinal = await rollupManager.rollupIDToRollupData(1);
     expect(rollupDataFinal.rollupContract).to.be.equal(upgradeOutput.newPolygonZKEVM);
     expect(rollupDataFinal.chainID).to.be.equal(1101);
     expect(rollupDataFinal.verifier).to.be.equal(verifierAddress);
-    expect(rollupDataFinal.forkID).to.be.equal(3);
-    expect(rollupDataFinal.lastBatchSequenced).to.be.equal(lastBatchSequenced);
+    expect(rollupDataFinal.forkID).to.be.equal(7);
+    expect(rollupDataFinal.lastBatchSequenced).to.be.equal(lastBatchSequenced + 1n);
     expect(rollupDataFinal.lastVerifiedBatch).to.be.equal(lastBatchSequenced);
     expect(rollupDataFinal.lastPendingState).to.be.equal(0);
     expect(rollupDataFinal.lastPendingStateConsolidated).to.be.equal(0);
