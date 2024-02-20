@@ -76,7 +76,7 @@ async function main() {
     console.log("#######################\n");
     console.log("verifierContract deployed to:", verifierContract.target);
     console.log("you can verify the new verifierContract address with:");
-    console.log(`npx hardhat  ${verifierContract.target} --network ${process.env.HARDHAT_NETWORK}\n`);
+    console.log(`npx hardhat verify ${verifierContract.target} --network ${process.env.HARDHAT_NETWORK}\n`);
 }
 
 main().catch((e) => {
