@@ -17,4 +17,11 @@ interface IPolygonRollupBase {
         bytes32 newStateRoot,
         address aggregator
     ) external;
+
+    function admin() external returns (address);
+
+    function rollbackBatches(
+        uint64 targetBatch,
+        bytes32 accInputHashToRollback
+    ) external;
 }
