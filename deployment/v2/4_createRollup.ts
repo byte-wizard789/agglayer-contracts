@@ -480,6 +480,8 @@ async function main() {
     outputJson.rollupAddress = newZKEVMAddress;
     outputJson.verifierAddress = verifierContract.target;
     outputJson.consensusContract = consensusContract;
+    outputJson.consensusContractAddress = PolygonconsensusContract.target;
+    outputJson.rollupTypeId = newRollupTypeID;
 
     // Rewrite updated genesis in case of vanilla client
     if (isVanillaClient) {
