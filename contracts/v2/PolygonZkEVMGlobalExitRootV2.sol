@@ -17,10 +17,15 @@ contract PolygonZkEVMGlobalExitRootV2 is
     Initializable
 {
     // PolygonZkEVMBridge address
+    /// @custom:oz-upgrades-unsafe-allow state-variable-immutable
     address public immutable bridgeAddress;
 
     // Rollup manager contract address
+    /// @custom:oz-upgrades-unsafe-allow state-variable-immutable
     address public immutable rollupManager;
+
+    // Current Global Exit Root Manager version
+    string public constant GER_VERSION = "al-v0.3.0";
 
     // Store every l1InfoLeaf
     mapping(uint32 leafCount => bytes32 l1InfoRoot) public l1InfoRootMap;
