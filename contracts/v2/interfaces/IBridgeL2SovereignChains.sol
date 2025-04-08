@@ -90,6 +90,21 @@ interface IBridgeL2SovereignChains is IPolygonZkEVMBridgeV2 {
         uint256 localBalanceTreeAmount
     );
 
+    /**
+     * @dev Thrown when the caller is not the globalExitRootRemover
+     */
+    error OnlyGlobalExitRootRemover();
+
+    /**
+     * @dev Thrown when the caller is not the emergencyBridgePauser address
+     */
+    error OnlyEmergencyBridgePauser();
+
+    /**
+     * @dev Thrown when trying to call a function that only the pending VKeyManager can call.
+     */
+    error OnlyPendingEmergencyBridgePauser();
+
     function initialize(
         uint32 _networkID,
         address _gasTokenAddress,
@@ -99,6 +114,7 @@ interface IBridgeL2SovereignChains is IPolygonZkEVMBridgeV2 {
         bytes memory _gasTokenMetadata,
         address _bridgeManager,
         address sovereignWETHAddress,
-        bool _sovereignWETHAddressIsNotMintable
+        bool _sovereignWETHAddressIsNotMintable,
+        address _emergencyBridgePauser
     ) external;
 }
