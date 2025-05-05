@@ -163,7 +163,7 @@ async function main() {
         outputJson.scheduleData = scheduleData;
         outputJson.executeData = executeData;
         // Decode the scheduleData for better readability
-        outputJson.decodedScheduleData = decodeScheduleData(scheduleData, AggLayerGatewayFactory);
+        outputJson.decodedScheduleData = await decodeScheduleData(scheduleData, AggLayerGatewayFactory);
     } else if(type === transactionTypes.MULTISIG){
         logger.info("Creating calldata to add pessimistic vkey route from multisig...");
         const txAddPPVKeyRoute = AggLayerGatewayFactory.interface.encodeFunctionData("addPessimisticVKeyRoute", [
